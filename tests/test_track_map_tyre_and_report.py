@@ -403,6 +403,7 @@ class HistorySpeedTrapColumnTests(unittest.TestCase):
                 },
             )
             report = history.race_report(capture_id)
+            history.close()  # Windows can't delete an open database
             self.assertEqual(len(report), 1)
             self.assertAlmostEqual(report[0]['speed_trap_kph'], 301.2, places=1)
             self.assertEqual(report[0]['s1_ms'], 15000)

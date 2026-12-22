@@ -197,7 +197,7 @@ class GameButtonSettingsTests(unittest.TestCase):
         self.assertIsNone(radio.watcher)
         radio.on_game_buttons(0x0400)
         self.assertTrue(recorder.recording)
-        time.sleep(0.06)  # past the contact-bounce window
+        time.sleep(0.08)  # past the 50 ms contact-bounce window, on Windows' 16 ms clock
         radio.on_game_buttons(0)
         self.assertFalse(recorder.recording)
         radio.stop()

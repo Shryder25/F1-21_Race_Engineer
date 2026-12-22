@@ -1,0 +1,10 @@
+[build-system]
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
+
+[project]
+name = "f1-sim-core"
+version = "0.1.0"
+description = "Rust core of the F1 race engineer's Monte Carlo race simulator (optional speed-up)."
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26"]

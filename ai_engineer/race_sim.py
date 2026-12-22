@@ -64,6 +64,11 @@ import track_wetness as tw
 from physics_models import _compound_params
 from track_profiles import get_profile
 
+try:
+    import f1_sim_core  # optional Rust version of the lap loop: pip install ./sim_core
+except ImportError:
+    f1_sim_core = None
+
 COMPOUNDS = ('SOFT', 'MEDIUM', 'HARD', 'INTERMEDIATE', 'WET')
 _CI = {c: i for i, c in enumerate(COMPOUNDS)}
 WET_IDX = (_CI['INTERMEDIATE'], _CI['WET'])
@@ -120,7 +125,7 @@ REACT_GAIN_SD_S = 0.5  # (per car and run: some gamble early, some wait)
 REACT_GAIN_RANGE_S = (0.3, 3.0)
 WRONG_TYRE_S = 1.0  # a planned stop onto a tyre this much slower than the best is changed
 WET_TYRE_DRY_DEG_MULT = 3.0  # inters below 15% wet, full wets below 35%, overheat and wear this much faster
-FAM_IDX = np.array([0, 0, 0, 1, 2])  # COMPOUNDS -> tyre family (slick, inter, wet)
+FAM_IDX = np.array([0, 0, 0, 1, 2], np.int64)  # COMPOUNDS -> tyre family (slick, inter, wet)
 
 
 # ──────────────────────────────────────────────
@@ -502,7 +507,11 @@ class RaceSimulator:
         ref = float(np.median(known)) if known else DEFAULT_LAP_S
         ref_pos = float(np.median([c.position for c in self.cars if c.pace_s])) if known else 1.0
         base = np.array(
-            [c.pace_s if c.pace_s else ref + POSITION_PACE_STEP_S * (c.position - ref_pos) for c in self.cars]
+            [
+                c.pace_s if c.pace_s else ref + POSITION_PACE_STEP_S * (c.position - ref_pos)
+                for c in self.cars
+            ],
+            float,
         )
         form_sd = np.array(
             [DRIVER_FORM_SD_S if c.pace_s and c.pace_laps >= 3 else ASSUMED_FORM_SD_S for c in self.cars]
@@ -524,14 +533,16 @@ class RaceSimulator:
         self.z_life = rng.normal(0, 1, (R, N, S + 2))
         self.burn = np.maximum(0.2, self.fuel_mu + rng.normal(0, 1, (R, N)) * self.fuel_sd)
         self.fuel0 = np.array(
-            [c.fuel_kg if c.fuel_kg else self.fuel_mu * st.laps_to_go + 1.0 for c in self.cars]
+            [c.fuel_kg if c.fuel_kg else self.fuel_mu * st.laps_to_go + 1.0 for c in self.cars], float
         )
         self.status = self._neutralisations()
         self._conditions(rain)
         self.rival_laps, self.rival_comps = self._rival_plans()
         self.gap0 = np.array([c.gap_s for c in self.cars], float)
         self.age0 = np.array([c.tyre_age for c in self.cars], float)
-        self.comp0 = np.array([_CI.get(rs.normalise_compound(c.compound) or 'MEDIUM', 1) for c in self.cars])
+        self.comp0 = np.array(
+            [_CI.get(rs.normalise_compound(c.compound) or 'MEDIUM', 1) for c in self.cars], np.int64
+        )
         self.thr = PASS_THRESHOLD_S.get(min(max(self.overtaking, 1), 5), 0.9)
 
     def _weather_timeline(self, rain: bool) -> np.ndarray:
@@ -630,8 +641,7 @@ class RaceSimulator:
 
     # ── one plan through every run ──
     def _simulate(self, candidate: Candidate) -> np.ndarray:
-        R, N, S = self.runs, self.n, self.max_stops + 1
-        rows = np.arange(R)
+        S = self.max_stops + 1
         stop_lap = self.rival_laps.copy()
         stop_comp = self.rival_comps.copy()
         p = self.player_slot
@@ -640,6 +650,44 @@ class RaceSimulator:
             if s_i < S:
                 stop_lap[:, p, s_i] = lap
                 stop_comp[:, p, s_i] = _CI.get(comp, 1)
+        if f1_sim_core is None:
+            return self._simulate_numpy(stop_lap, stop_comp)
+        dry_choice = np.array([self._dry_choice(self.state.total_laps - lap) for lap in self.laps], np.int64)
+        T, self.last_compounds = f1_sim_core.simulate(
+            self, self._core_constants(), stop_lap, stop_comp, dry_choice, FAM_IDX
+        )
+        return T
+
+    def _core_constants(self) -> dict:
+        """The tuning constants, handed to the Rust version so they are only defined in Python."""
+        return {
+            'never': NEVER,
+            'inter': _CI['INTERMEDIATE'],
+            'wet': _CI['WET'],
+            'sc_pit_window_laps': SC_PIT_WINDOW_LAPS,
+            'wrong_tyre_s': WRONG_TYRE_S * (self.lap_s / tw.REFERENCE_LAP_S),
+            'wet_tyre_dry_deg_mult': WET_TYRE_DRY_DEG_MULT,
+            'cliff_rate': rs.CLIFF_RATE,
+            'out_lap_warmup_s': rs.OUT_LAP_WARMUP_S,
+            'fuel_effect_s_per_kg': fm.FUEL_EFFECT_S_PER_KG,
+            'sc_lap_factor': SC_LAP_FACTOR,
+            'vsc_lap_factor': VSC_LAP_FACTOR,
+            'dirty_air_gap_s': DIRTY_AIR_GAP_S,
+            'dirty_air_s': DIRTY_AIR_S,
+            'sc_gap_s': SC_GAP_S,
+            'sc_pit_factor': SC_PIT_FACTOR,
+            'vsc_pit_factor': VSC_PIT_FACTOR,
+            'min_gap_s': MIN_GAP_S,
+            'pass_scale_s': PASS_SCALE_S,
+            'pass_cost_s': PASS_COST_S,
+            'defend_cost_s': DEFEND_COST_S,
+        }
+
+    def _simulate_numpy(self, stop_lap: np.ndarray, stop_comp: np.ndarray) -> np.ndarray:
+        """The lap loop without Rust, and the reference for it: change sim_core/src/lib.rs with it."""
+        R, N, S = self.runs, self.n, self.max_stops + 1
+        rows = np.arange(R)
+        p = self.player_slot
         T = np.broadcast_to(self.gap0, (R, N)).copy()
         age = np.broadcast_to(self.age0, (R, N)).copy()
         comp = np.broadcast_to(self.comp0, (R, N)).copy()
@@ -732,7 +780,7 @@ class RaceSimulator:
 
             # ── traffic: dirty air, then held up or passing, green laps only ──
             T_start = T
-            order = np.argsort(T_start, axis=1)
+            order = np.argsort(T_start, axis=1, kind='stable')
             sorted_T = np.take_along_axis(T_start, order, 1)
             gap_ahead = np.full((R, N), np.inf)
             gaps_sorted = np.diff(sorted_T, axis=1)
@@ -748,7 +796,7 @@ class RaceSimulator:
 
             # ── Safety Car bunching (instant) ──
             if sc.any():
-                o = np.argsort(T_new, axis=1)
+                o = np.argsort(T_new, axis=1, kind='stable')
                 lead = np.take_along_axis(T_new, o[:, :1], 1)
                 bunched = np.empty_like(T_new)
                 np.put_along_axis(bunched, o, lead + SC_GAP_S * np.arange(N)[None, :], 1)
