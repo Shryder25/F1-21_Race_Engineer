@@ -9,6 +9,8 @@ class TelemetryHistory:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(path)
+        # Don't wait for the disk on every save: that froze telemetry. A power cut can lose the last laps.
+        self.connection.executescript('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;')
         self.connection.executescript('''
             CREATE TABLE IF NOT EXISTS sessions (
                 capture_id TEXT PRIMARY KEY, game_uid TEXT NOT NULL,

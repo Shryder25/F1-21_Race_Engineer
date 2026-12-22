@@ -36,6 +36,28 @@ get blocked.
 Every random number is drawn once per run and shared by all candidate plans (common random
 numbers), so plans are compared under the same Safety Cars, slow stops and rival form.
 
+## Rust speed-up (optional)
+
+The lap loop exists twice: in numpy (`RaceSimulator._simulate_numpy`) and in Rust
+(`sim_core/`). Install the Rust one once, from the repo folder:
+
+```
+pip install ./sim_core
+```
+
+This needs [Rust](https://rustup.rs) (on Windows, also the Visual Studio C++ build tools).
+The simulator uses it when it is installed and numpy when it isn't. Time per update with 20
+cars and 300 runs (median of 10, Windows PC):
+
+| Race situation | numpy | Rust |
+|---|---|---|
+| 42 laps left, 5 plans | 733 ms | 139 ms |
+| 18 laps left, 3 plans | 220 ms | 63 ms |
+
+The random draws and rival plans are still made in Python; they are most of what is left. If
+you change the lap loop, change both versions and re-run the install:
+`tests/test_sim_core.py` fails if they give different races.
+
 ## Outputs
 
 Per plan: share of runs where it gave the best result of all plans (`p_best`, the

@@ -72,6 +72,7 @@ On a weaker PC use `--ai-model deepseek-r1:1.5b` (~1 GB). `--no-ai-autostart` tu
 DeepSeek itself isn't retrained; it gets better information about you.
 
 Completed lap recordings are saved locally in `telemetry-history/telemetry.sqlite3`.
+Close the engineer before copying that file: while it runs, the newest laps are in a `-wal` file beside it.
 Each recording belongs to its own track and session capture. Invalid or incomplete
 recordings are archived but excluded from references. Returning to a track loads
 its fastest eligible recorded lap with the same track length, formula, and weather

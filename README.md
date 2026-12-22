@@ -25,6 +25,8 @@ An AI race engineer for the F1 2021 game. It reads the game's live UDP telemetry
   pip install -r ai_engineer/requirements.txt
   ```
 
+- Optional: `pip install ./sim_core` makes the race simulator 3 to 5 times faster. It needs [Rust](https://rustup.rs); see [docs/race-simulator.md](docs/race-simulator.md#rust-speed-up-optional).
+
 ## Quick start
 
 1. In F1 2021, open **Settings → Telemetry Settings** and set:
